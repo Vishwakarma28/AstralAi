@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ASTRAL.AI | Studio Admin</title>
+<link rel="icon" type="image/png" href="/astral-icon.png">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#12103a;--bg2:#1b1850;--ink:#f2efff;--mut:#a9a4d6;--line:#34307a;--a:#7c5cff;--b:#46d3ea;--c:#ff8f66}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(circle at 15% 10%,rgba(124,92,255,.18),transparent 40%),radial-gradient(circle at 85% 85%,rgba(70,211,234,.14),transparent 40%),var(--bg);color:var(--ink);font:400 15px/1.55 "Instrument Sans",system-ui,sans-serif;min-height:100vh}
+h1,h2,h3{font-family:"Bricolage Grotesque",system-ui,sans-serif;margin:0;letter-spacing:-.02em}
+a{color:inherit;text-decoration:none}
+.w{max-width:1160px;margin:0 auto;padding:0 24px}
+header{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 85%,transparent);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+.nav{display:flex;align-items:center;justify-content:space-between;height:66px;gap:16px}
+.brand{font:800 1.15rem "Bricolage Grotesque";display:flex;align-items:center;gap:10px}
+.pill{font-size:.75rem;padding:3px 10px;border-radius:999px;background:rgba(124,92,255,.25);border:1px solid rgba(124,92,255,.5);color:var(--b);font-weight:600}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:10px 18px;border-radius:999px;border:1px solid var(--line);font-weight:600;cursor:pointer;background:rgba(255,255,255,.05);color:var(--ink);font-size:.9rem;font-family:inherit;transition:transform .15s,border-color .2s}
+.btn:hover{transform:translateY(-1px);border-color:var(--b)}
+.btn.p{background:linear-gradient(110deg,var(--a),var(--b));border:0;color:#0d0a30}
+.btn.d{border-color:rgba(255,143,102,.45);color:var(--c)}
+.btn.sm{padding:6px 12px;font-size:.82rem}
+.card{border:1px solid var(--line);border-radius:18px;padding:24px;background:linear-gradient(135deg,rgba(255,255,255,.08),rgba(255,255,255,.02));backdrop-filter:blur(12px)}
+input,select,textarea{font:inherit;color:var(--ink);background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:10px 13px;width:100%}
+textarea{min-height:90px;resize:vertical}
+label{display:grid;gap:6px;font-weight:600;font-size:.88rem;color:var(--mut)}
+.tabs{display:flex;gap:10px;flex-wrap:wrap;margin:28px 0 22px}
+.tabs .btn.on{background:linear-gradient(135deg,rgba(124,92,255,.6),rgba(70,211,234,.4));border-color:rgba(255,255,255,.4)}
+.grid{display:grid;gap:16px}
+.g2{grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+.g3{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
+.lead-card{display:grid;gap:10px;border:1px solid var(--line);border-radius:14px;padding:18px;background:rgba(27,24,80,.65)}
+.meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:.82rem;color:var(--mut)}
+.badge{padding:2px 9px;border-radius:999px;font-size:.75rem;font-weight:600;border:1px solid var(--line)}
+.badge.new{border-color:var(--b);color:var(--b)}
+.badge.reviewed{border-color:var(--a);color:#c5b8ff}
+.badge.replied{border-color:#5ce0a8;color:#5ce0a8}
+.badge.archived{opacity:.65}
+.reel-item{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:rgba(27,24,80,.65);display:flex;flex-direction:column}
+.reel-item video{width:100%;aspect-ratio:9/16;object-fit:cover;background:#090720}
+.reel-body{padding:14px;display:grid;gap:8px}
+.err{color:var(--c);font-size:.88rem;min-height:1.2em}
+.ok{color:#5ce0a8;font-size:.88rem}
+.login-wrap{min-height:80vh;display:grid;place-items:center}
+.login-box{width:min(420px,100%)}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.between{justify-content:space-between}
+</style>
+</head>
+<body>
+<header>
+  <div class="w nav">
+    <div class="brand">ASTRAL.AI <span class="pill">Admin</span></div>
+    <div class="row">
+      <a class="btn sm" href="/" target="_blank">View Website ↗</a>
+      <button class="btn sm d" id="logoutBtn" style="display:none">Sign out</button>
+    </div>
+  </div>
+</header>
+
+<main class="w" id="root"></main>
+
+<script>
+const root = document.getElementById('root');
+const logoutBtn = document.getElementById('logoutBtn');
+const E = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const safeUrl = u => { const s = String(u ?? '').trim(); return /^https?:\/\//i.test(s) ? s : ''; };
+let state = { tab: 'leads', leads: [], reels: [], posts: [], settings: { EMAIL: '', CAL_URL: '', INSTAGRAM: '' }, filterKind: 'all' };
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Request failed');
+  return data;
+}
+
+function renderLogin(errMsg = '') {
+  logoutBtn.style.display = 'none';
+  root.innerHTML = `
+    <div class="login-wrap">
+      <form class="card grid login-box" id="loginForm">
+        <div>
+          <h2>Studio Sign In</h2>
+          <p style="color:var(--mut);margin:6px 0 0">Manage leads, showreels, blog posts & settings.</p>
+        </div>
+        <label>Username<input name="username" required autocomplete="username" value="admin"></label>
+        <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+        <div class="err" id="loginErr">${E(errMsg)}</div>
+        <button class="btn p" type="submit">Sign in</button>
+      </form>
+    </div>`;
+  document.getElementById('loginForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const body = Object.fromEntries(new FormData(e.target));
+    try {
+      await api('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      await loadDashboard();
+    } catch (err) {
+      document.getElementById('loginErr').textContent = err.message;
+    }
+  };
+}
+
+async function loadDashboard() {
+  try {
+    const [l, r, p, s] = await Promise.all([
+      api('/api/admin/leads'),
+      api('/api/admin/reels'),
+      api('/api/admin/posts'),
+      api('/api/admin/settings'),
+    ]);
+    state.leads = l.leads;
+    state.reels = r.reels;
+    state.posts = p.posts;
+    state.settings = s.settings;
+    logoutBtn.style.display = 'inline-flex';
+    renderDashboard();
+  } catch {
+    renderLogin();
+  }
+}
+
+function renderDashboard() {
+  const counts = {
+    leads: state.leads.length,
+    newLeads: state.leads.filter(x => x.status === 'new').length,
+    reels: state.reels.length,
+    posts: state.posts.length,
+  };
+  root.innerHTML = `
+    <div style="padding:28px 0 60px">
+      <div class="row between">
+        <div>
+          <h1>Dashboard</h1>
+          <p style="color:var(--mut);margin:4px 0 0">${counts.newLeads} new enquiries · ${counts.reels} reels · ${counts.posts} blog posts</p>
+        </div>
+      </div>
+      <div class="tabs">
+        <button class="btn ${state.tab==='leads'?'on':''}" data-tab="leads">Leads & Applications (${counts.leads})</button>
+        <button class="btn ${state.tab==='reels'?'on':''}" data-tab="reels">Showreel & Reels (${counts.reels})</button>
+        <button class="btn ${state.tab==='posts'?'on':''}" data-tab="posts">Blog Posts (${counts.posts})</button>
+        <button class="btn ${state.tab==='settings'?'on':''}" data-tab="settings">Site Settings</button>
+      </div>
+      <div id="tabBody"></div>
+    </div>`;
+  root.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { state.tab = b.dataset.tab; renderDashboard(); });
+  if (state.tab === 'leads') renderLeads();
+  else if (state.tab === 'reels') renderReels();
+  else if (state.tab === 'posts') renderPosts();
+  else renderSettings();
+}
+
+function renderLeads() {
+  const el = document.getElementById('tabBody');
+  const filtered = state.leads.filter(l => state.filterKind === 'all' || l.kind === state.filterKind);
+  el.innerHTML = `
+    <div class="row between" style="margin-bottom:16px">
+      <div class="row">
+        <button class="btn sm ${state.filterKind==='all'?'on':''}" data-fk="all">All</button>
+        <button class="btn sm ${state.filterKind==='contact'?'on':''}" data-fk="contact">Project Enquiries</button>
+        <button class="btn sm ${state.filterKind==='join'?'on':''}" data-fk="join">Job Applications</button>
+      </div>
+    </div>
+    <div class="grid">
+      ${filtered.length ? filtered.map(l => `
+        <div class="lead-card" data-id="${l.id}">
+          <div class="row between">
+            <div>
+              <strong>${E(l.name)}</strong> · <a href="mailto:${E(l.email)}" style="color:var(--b)">${E(l.email)}</a>
+            </div>
+            <div class="meta">
+              <span class="badge">${l.kind === 'join' ? 'Join Us' : 'Contact'}</span>
+              <span class="badge ${E(l.status)}">${E(l.status)}</span>
+              <span>${new Date(l.created_at).toLocaleString()}</span>
+            </div>
+          </div>
+          <div class="meta">
+            ${l.service ? `<span>Service: <b>${E(l.service)}</b></span>` : ''}
+            ${l.role ? `<span>Role: <b>${E(l.role)}</b></span>` : ''}
+            ${safeUrl(l.link) ? `<a href="${E(safeUrl(l.link))}" target="_blank" rel="noopener noreferrer" style="color:var(--b)">Portfolio ↗</a>` : ''}
+          </div>
+          <p style="margin:4px 0;white-space:pre-wrap">${E(l.msg)}</p>
+          <div class="row between" style="margin-top:6px">
+            <div class="row">
+              <select class="status-sel" style="width:auto">
+                ${['new','reviewed','replied','archived'].map(s => `<option value="${s}" ${l.status===s?'selected':''}>${s}</option>`).join('')}
+              </select>
+            </div>
+            <button class="btn sm d del-lead">Delete</button>
+          </div>
+        </div>`).join('') : '<div class="card"><p style="color:var(--mut);margin:0">No submissions yet.</p></div>'}
+    </div>`;
+  el.querySelectorAll('[data-fk]').forEach(b => b.onclick = () => { state.filterKind = b.dataset.fk; renderLeads(); });
+  el.querySelectorAll('.status-sel').forEach(sel => sel.onchange = async (e) => {
+    const id = e.target.closest('.lead-card').dataset.id;
+    const { lead } = await api(`/api/admin/leads/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: e.target.value })
+    });
+    state.leads = state.leads.map(x => x.id === lead.id ? lead : x);
+    renderDashboard();
+  });
+  el.querySelectorAll('.del-lead').forEach(btn => btn.onclick = async (e) => {
+    const id = Number(e.target.closest('.lead-card').dataset.id);
+    if (!confirm('Delete this submission?')) return;
+    await api(`/api/admin/leads/${id}`, { method: 'DELETE' });
+    state.leads = state.leads.filter(x => x.id !== id);
+    renderDashboard();
+  });
+}
+
+function renderReels() {
+  const el = document.getElementById('tabBody');
+  el.innerHTML = `
+    <div class="grid" style="gap:24px">
+      <form class="card grid" id="reelForm">
+        <h3>Add New Reel</h3>
+        <div class="grid g2">
+          <label>Title<input name="title" placeholder="e.g. Founder Launch Film" required></label>
+          <label>Service
+            <select name="service">
+              <option value="ai-videos">AI Videos</option>
+              <option value="brand-management">Brand Management</option>
+              <option value="web-development">Website Development</option>
+              <option value="ugc-ads">UGC Ads</option>
+            </select>
+          </label>
+        </div>
+        <div class="grid g2">
+          <label>Upload Video (.mp4 / .webm)<input name="video" type="file" accept="video/mp4,video/webm,video/quicktime"></label>
+          <label>Or Video URL<input name="src" placeholder="https://.../video.mp4"></label>
+        </div>
+        <div class="err" id="reelErr"></div>
+        <div><button class="btn p" type="submit">Add Reel</button></div>
+      </form>
+      <div class="grid g3">
+        ${state.reels.map(r => `
+          <div class="reel-item">
+            <video src="${E(r.src)}" controls muted playsinline preload="metadata"></video>
+            <div class="reel-body">
+              <strong>${E(r.title)}</strong>
+              <span class="badge" style="width:fit-content">${E(r.service)}</span>
+              <button class="btn sm d del-reel" data-id="${r.id}">Delete</button>
+            </div>
+          </div>`).join('')}
+      </div>
+    </div>`;
+  document.getElementById('reelForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const errEl = document.getElementById('reelErr');
+    errEl.textContent = '';
+    const fd = new FormData(e.target);
+    try {
+      const { reel } = await api('/api/admin/reels', { method: 'POST', body: fd });
+      state.reels.push(reel);
+      renderDashboard();
+    } catch (err) {
+      errEl.textContent = err.message;
+    }
+  };
+  el.querySelectorAll('.del-reel').forEach(b => b.onclick = async () => {
+    const id = Number(b.dataset.id);
+    if (!confirm('Delete this reel?')) return;
+    await api(`/api/admin/reels/${id}`, { method: 'DELETE' });
+    state.reels = state.reels.filter(x => x.id !== id);
+    renderDashboard();
+  });
+}
+
+function renderPosts() {
+  const el = document.getElementById('tabBody');
+  el.innerHTML = `
+    <div class="grid" style="gap:24px">
+      <form class="card grid" id="postForm">
+        <h3>Create Blog Post</h3>
+        <label>Title<input name="title" required placeholder="Article headline"></label>
+        <label>Excerpt<input name="excerpt" required placeholder="Short summary shown on Blog card"></label>
+        <label>Content (optional)<textarea name="content" placeholder="Full article text"></textarea></label>
+        <div class="err" id="postErr"></div>
+        <div><button class="btn p" type="submit">Publish Post</button></div>
+      </form>
+      <div class="grid">
+        ${state.posts.map(p => `
+          <div class="card grid" style="gap:10px" data-id="${p.id}">
+            <div class="row between">
+              <h3>${E(p.title)}</h3>
+              <button class="btn sm d del-post" data-id="${p.id}">Delete</button>
+            </div>
+            <p style="color:var(--mut);margin:0">${E(p.excerpt)}</p>
+          </div>`).join('')}
+      </div>
+    </div>`;
+  document.getElementById('postForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const body = Object.fromEntries(new FormData(e.target));
+    try {
+      const { post } = await api('/api/admin/posts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      state.posts.unshift(post);
+      renderDashboard();
+    } catch (err) {
+      document.getElementById('postErr').textContent = err.message;
+    }
+  };
+  el.querySelectorAll('.del-post').forEach(b => b.onclick = async () => {
+    const id = Number(b.dataset.id);
+    if (!confirm('Delete this post?')) return;
+    await api(`/api/admin/posts/${id}`, { method: 'DELETE' });
+    state.posts = state.posts.filter(x => x.id !== id);
+    renderDashboard();
+  });
+}
+
+function renderSettings() {
+  const el = document.getElementById('tabBody');
+  el.innerHTML = `
+    <form class="card grid" id="setForm" style="max-width:600px">
+      <h3>Studio Contact & Links</h3>
+      <label>Studio Email<input name="EMAIL" type="email" value="${E(state.settings.EMAIL)}" placeholder="hello@astral.ai"></label>
+      <label>Calendar Booking URL<input name="CAL_URL" value="${E(state.settings.CAL_URL)}" placeholder="https://cal.com/your-link"></label>
+      <div id="setMsg"></div>
+      <div><button class="btn p" type="submit">Save Settings</button></div>
+    </form>`;
+  document.getElementById('setForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const body = Object.fromEntries(new FormData(e.target));
+    const { settings } = await api('/api/admin/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    state.settings = settings;
+    document.getElementById('setMsg').innerHTML = '<span class="ok">Settings saved! Live on the website immediately.</span>';
+  };
+}
+
+logoutBtn.onclick = async () => {
+  await api('/api/auth/logout', { method: 'POST' });
+  renderLogin();
+};
+
+loadDashboard();
+</script>
+</body>
+</html>
