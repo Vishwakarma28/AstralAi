@@ -1,74 +1,73 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
+const mongoose = require('mongoose');
+const { Lead, Reel, Post, Setting } = require('./models');
 
-const DATA_DIR = path.join(__dirname, '..', 'data');
 const UPLOADS_DIR = path.join(__dirname, '..', 'uploads', 'reels');
-
-fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
-const db = new DatabaseSync(path.join(DATA_DIR, 'astral.db'));
+let connectPromise = null;
 
-db.exec(`
-  PRAGMA journal_mode = WAL;
-  PRAGMA foreign_keys = ON;
+async function seedDefaults() {
+  const defaultSettings = [
+    ['EMAIL', process.env.SITE_EMAIL || ''],
+    ['CAL_URL', process.env.SITE_CAL_URL || ''],
+    ['INSTAGRAM', process.env.SITE_INSTAGRAM || ''],
+  ];
 
-  CREATE TABLE IF NOT EXISTS leads (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind TEXT NOT NULL CHECK (kind IN ('contact', 'join')),
-    name TEXT NOT NULL,
-    email TEXT NOT NULL,
-    service TEXT DEFAULT '',
-    role TEXT DEFAULT '',
-    link TEXT DEFAULT '',
-    msg TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'reviewed', 'replied', 'archived')),
-    notes TEXT DEFAULT '',
-    created_at TEXT NOT NULL
-  );
+  for (const [key, value] of defaultSettings) {
+    await Setting.updateOne(
+      { key },
+      { $setOnInsert: { key, value } },
+      { upsert: true }
+    );
+  }
 
-  CREATE TABLE IF NOT EXISTS reels (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    title TEXT NOT NULL,
-    service TEXT NOT NULL CHECK (service IN ('ai-videos', 'brand-management', 'web-development', 'ugc-ads')),
-    src TEXT NOT NULL,
-    sort_order INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS posts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    title TEXT NOT NULL,
-    excerpt TEXT NOT NULL DEFAULT 'Coming soon.',
-    content TEXT NOT NULL DEFAULT '',
-    published INTEGER NOT NULL DEFAULT 1,
-    sort_order INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS settings (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL DEFAULT ''
-  );
-`);
-
-// Seed default settings from environment if not already set
-const seedSetting = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
-seedSetting.run('EMAIL', process.env.SITE_EMAIL || '');
-seedSetting.run('CAL_URL', process.env.SITE_CAL_URL || '');
-seedSetting.run('INSTAGRAM', process.env.SITE_INSTAGRAM || '');
-
-// Seed default blog posts matching the original site if table is empty
-const postCount = db.prepare('SELECT COUNT(*) AS count FROM posts').get().count;
-if (postCount === 0) {
-  const now = new Date().toISOString();
-  const insertPost = db.prepare(
-    'INSERT INTO posts (title, excerpt, content, published, sort_order, created_at) VALUES (?, ?, ?, 1, ?, ?)'
-  );
-  insertPost.run('How to keep AI characters consistent', 'Coming soon.', '', 1, now);
-  insertPost.run('What makes a UGC ad convert', 'Coming soon.', '', 2, now);
-  insertPost.run('Planning a content series that lasts', 'Coming soon.', '', 3, now);
+  const postCount = await Post.countDocuments();
+  if (postCount === 0) {
+    const now = new Date().toISOString();
+    await Post.insertMany([
+      { title: 'How to keep AI characters consistent', excerpt: 'Coming soon.', content: '', published: 1, sort_order: 1, created_at: now },
+      { title: 'What makes a UGC ad convert', excerpt: 'Coming soon.', content: '', published: 1, sort_order: 2, created_at: now },
+      { title: 'Planning a content series that lasts', excerpt: 'Coming soon.', content: '', published: 1, sort_order: 3, created_at: now },
+    ]);
+  }
 }
 
-module.exports = { db, UPLOADS_DIR };
+async function connectDb() {
+  if (mongoose.connection.readyState === 1) return mongoose.connection;
+  if (connectPromise) return connectPromise;
+
+  const uri = (process.env.MONGODB_URI || '').trim() || 'mongodb://127.0.0.1:27017/astral_ai';
+  if (!process.env.MONGODB_URI && process.env.NODE_ENV === 'production') {
+    console.warn('WARNING: MONGODB_URI is not set in production; falling back to local MongoDB URI.');
+  }
+
+  connectPromise = mongoose
+    .connect(uri, { serverSelectionTimeoutMS: 8000 })
+    .then(async (conn) => {
+      await seedDefaults();
+      console.log('Connected to MongoDB');
+      return conn.connection;
+    })
+    .catch((err) => {
+      connectPromise = null;
+      throw err;
+    });
+
+  return connectPromise;
+}
+
+function isDbConnected() {
+  return mongoose.connection.readyState === 1;
+}
+
+module.exports = {
+  UPLOADS_DIR,
+  connectDb,
+  isDbConnected,
+  Lead,
+  Reel,
+  Post,
+  Setting,
+};

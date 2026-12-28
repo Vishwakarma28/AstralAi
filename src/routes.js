@@ -1,7 +1,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { db, UPLOADS_DIR } = require('./db');
+const mongoose = require('mongoose');
+const { UPLOADS_DIR, isDbConnected, Lead, Reel, Post, Setting } = require('./db');
 const {
   COOKIE_NAME,
   SESSION_TTL_MS,
@@ -45,9 +46,14 @@ function buildSessionCookie(req, value, maxAgeSec) {
   return `${COOKIE_NAME}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSec}${securePart}`;
 }
 
-function getSettingsObj() {
-  const rows = db.prepare('SELECT key, value FROM settings').all();
-  const cfg = { EMAIL: '', CAL_URL: '', INSTAGRAM: '' };
+async function getSettingsObj() {
+  const cfg = {
+    EMAIL: process.env.SITE_EMAIL || '',
+    CAL_URL: process.env.SITE_CAL_URL || '',
+    INSTAGRAM: process.env.SITE_INSTAGRAM || '',
+  };
+  if (!isDbConnected()) return cfg;
+  const rows = await Setting.find().lean();
   for (const r of rows) cfg[r.key] = r.value;
   return cfg;
 }
@@ -68,18 +74,31 @@ async function handleApi(req, res, urlObj) {
   try {
     // Health check
     if (method === 'GET' && pathname === '/api/health') {
-      return sendJson(res, 200, { ok: true, status: 'healthy' });
+      return sendJson(res, 200, {
+        ok: true,
+        status: 'healthy',
+        db: isDbConnected() ? 'connected' : 'disconnected',
+      });
     }
 
     // Public site data (cfg, reels, published posts)
     if (method === 'GET' && pathname === '/api/site-data') {
-      const cfg = getSettingsObj();
-      const reels = db
-        .prepare('SELECT id, title, service, src FROM reels ORDER BY sort_order ASC, id ASC')
-        .all();
-      const posts = db
-        .prepare('SELECT id, title, excerpt, content, created_at FROM posts WHERE published = 1 ORDER BY sort_order ASC, id DESC')
-        .all();
+      const cfg = await getSettingsObj();
+      if (!isDbConnected()) {
+        return sendJson(res, 200, { cfg, reels: [], posts: [] });
+      }
+      const [reelDocs, postDocs] = await Promise.all([
+        Reel.find().sort({ sort_order: 1, _id: 1 }),
+        Post.find({ published: 1 }).sort({ sort_order: 1, _id: -1 }),
+      ]);
+      const reels = reelDocs.map((r) => {
+        const j = r.toJSON();
+        return { id: j.id, title: j.title, service: j.service, src: j.src };
+      });
+      const posts = postDocs.map((p) => {
+        const j = p.toJSON();
+        return { id: j.id, title: j.title, excerpt: j.excerpt, content: j.content, created_at: j.created_at };
+      });
       return sendJson(res, 200, { cfg, reels, posts });
     }
 
@@ -109,14 +128,23 @@ async function handleApi(req, res, urlObj) {
       if (!isSafeHttpUrl(link)) {
         return sendJson(res, 400, { error: 'Portfolio link must start with http:// or https://.' });
       }
+      if (!isDbConnected()) {
+        return sendJson(res, 503, { error: 'Database is not connected yet.' });
+      }
 
-      const info = db
-        .prepare(
-          'INSERT INTO leads (kind, name, email, service, role, link, msg, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-        )
-        .run(kind, name, email, service, role, link, msg, 'new', new Date().toISOString());
+      const lead = await Lead.create({
+        kind,
+        name,
+        email,
+        service,
+        role,
+        link,
+        msg,
+        status: 'new',
+        created_at: new Date().toISOString(),
+      });
 
-      return sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid) });
+      return sendJson(res, 201, { ok: true, id: String(lead._id) });
     }
 
     // Auth endpoints
@@ -164,35 +192,38 @@ async function handleApi(req, res, urlObj) {
     // Admin routes
     if (pathname.startsWith('/api/admin/')) {
       if (!requireAuth(req, res)) return;
+      if (!isDbConnected()) {
+        return sendJson(res, 503, { error: 'MongoDB is not connected. Please set MONGODB_URI.' });
+      }
 
       // Leads
       if (method === 'GET' && pathname === '/api/admin/leads') {
-        const rows = db.prepare('SELECT * FROM leads ORDER BY id DESC').all();
-        return sendJson(res, 200, { leads: rows });
+        const rows = await Lead.find().sort({ _id: -1 });
+        return sendJson(res, 200, { leads: rows.map((r) => r.toJSON()) });
       }
 
-      const leadMatch = pathname.match(/^\/api\/admin\/leads\/(\d+)$/);
+      const leadMatch = pathname.match(/^\/api\/admin\/leads\/([a-fA-F0-9]{24})$/);
       if (leadMatch) {
-        const id = Number(leadMatch[1]);
+        const id = leadMatch[1];
+        if (!mongoose.isValidObjectId(id)) return sendJson(res, 400, { error: 'Invalid lead ID' });
         if (method === 'PATCH') {
           const body = await readJsonBody(req);
-          const status = VALID_STATUSES.has(body.status) ? body.status : null;
-          const notes = typeof body.notes === 'string' ? body.notes.slice(0, 2000) : null;
-          if (status) db.prepare('UPDATE leads SET status = ? WHERE id = ?').run(status, id);
-          if (notes !== null) db.prepare('UPDATE leads SET notes = ? WHERE id = ?').run(notes, id);
-          const updated = db.prepare('SELECT * FROM leads WHERE id = ?').get(id);
-          return updated ? sendJson(res, 200, { lead: updated }) : sendJson(res, 404, { error: 'Not found' });
+          const updates = {};
+          if (VALID_STATUSES.has(body.status)) updates.status = body.status;
+          if (typeof body.notes === 'string') updates.notes = body.notes.slice(0, 2000);
+          const updated = await Lead.findByIdAndUpdate(id, { $set: updates }, { new: true });
+          return updated ? sendJson(res, 200, { lead: updated.toJSON() }) : sendJson(res, 404, { error: 'Not found' });
         }
         if (method === 'DELETE') {
-          db.prepare('DELETE FROM leads WHERE id = ?').run(id);
+          await Lead.findByIdAndDelete(id);
           return sendJson(res, 200, { ok: true });
         }
       }
 
       // Reels
       if (method === 'GET' && pathname === '/api/admin/reels') {
-        const reels = db.prepare('SELECT * FROM reels ORDER BY sort_order ASC, id ASC').all();
-        return sendJson(res, 200, { reels });
+        const reels = await Reel.find().sort({ sort_order: 1, _id: 1 });
+        return sendJson(res, 200, { reels: reels.map((r) => r.toJSON()) });
       }
 
       if (method === 'POST' && pathname === '/api/admin/reels') {
@@ -233,31 +264,36 @@ async function handleApi(req, res, urlObj) {
           return sendJson(res, 400, { error: 'Video URL must start with http:// or https://.' });
         }
 
-        const maxOrder = db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM reels').get().m;
-        const info = db
-          .prepare('INSERT INTO reels (title, service, src, sort_order, created_at) VALUES (?, ?, ?, ?, ?)')
-          .run(title, service, src, maxOrder + 1, new Date().toISOString());
-        const reel = db.prepare('SELECT * FROM reels WHERE id = ?').get(Number(info.lastInsertRowid));
-        return sendJson(res, 201, { reel });
+        const lastReel = await Reel.findOne().sort({ sort_order: -1 }).select('sort_order').lean();
+        const maxOrder = lastReel ? lastReel.sort_order : 0;
+        const reel = await Reel.create({
+          title,
+          service,
+          src,
+          sort_order: maxOrder + 1,
+          created_at: new Date().toISOString(),
+        });
+        return sendJson(res, 201, { reel: reel.toJSON() });
       }
 
-      const reelMatch = pathname.match(/^\/api\/admin\/reels\/(\d+)$/);
+      const reelMatch = pathname.match(/^\/api\/admin\/reels\/([a-fA-F0-9]{24})$/);
       if (reelMatch && method === 'DELETE') {
-        const id = Number(reelMatch[1]);
-        const existing = db.prepare('SELECT * FROM reels WHERE id = ?').get(id);
+        const id = reelMatch[1];
+        if (!mongoose.isValidObjectId(id)) return sendJson(res, 400, { error: 'Invalid reel ID' });
+        const existing = await Reel.findById(id);
         if (!existing) return sendJson(res, 404, { error: 'Not found' });
         if (existing.src.startsWith('/uploads/reels/')) {
           const localPath = path.join(UPLOADS_DIR, path.basename(existing.src));
           if (fs.existsSync(localPath)) fs.unlinkSync(localPath);
         }
-        db.prepare('DELETE FROM reels WHERE id = ?').run(id);
+        await Reel.findByIdAndDelete(id);
         return sendJson(res, 200, { ok: true });
       }
 
       // Blog posts
       if (method === 'GET' && pathname === '/api/admin/posts') {
-        const posts = db.prepare('SELECT * FROM posts ORDER BY sort_order ASC, id DESC').all();
-        return sendJson(res, 200, { posts });
+        const posts = await Post.find().sort({ sort_order: 1, _id: -1 });
+        return sendJson(res, 200, { posts: posts.map((p) => p.toJSON()) });
       }
 
       if (method === 'POST' && pathname === '/api/admin/posts') {
@@ -267,17 +303,23 @@ async function handleApi(req, res, urlObj) {
         const content = String(body.content || '').trim().slice(0, 20000);
         const published = body.published === false ? 0 : 1;
         if (!title) return sendJson(res, 400, { error: 'Title is required.' });
-        const maxOrder = db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM posts').get().m;
-        const info = db
-          .prepare('INSERT INTO posts (title, excerpt, content, published, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-          .run(title, excerpt, content, published, maxOrder + 1, new Date().toISOString());
-        const post = db.prepare('SELECT * FROM posts WHERE id = ?').get(Number(info.lastInsertRowid));
-        return sendJson(res, 201, { post });
+        const lastPost = await Post.findOne().sort({ sort_order: -1 }).select('sort_order').lean();
+        const maxOrder = lastPost ? lastPost.sort_order : 0;
+        const post = await Post.create({
+          title,
+          excerpt,
+          content,
+          published,
+          sort_order: maxOrder + 1,
+          created_at: new Date().toISOString(),
+        });
+        return sendJson(res, 201, { post: post.toJSON() });
       }
 
-      const postMatch = pathname.match(/^\/api\/admin\/posts\/(\d+)$/);
+      const postMatch = pathname.match(/^\/api\/admin\/posts\/([a-fA-F0-9]{24})$/);
       if (postMatch) {
-        const id = Number(postMatch[1]);
+        const id = postMatch[1];
+        if (!mongoose.isValidObjectId(id)) return sendJson(res, 400, { error: 'Invalid post ID' });
         if (method === 'PUT') {
           const body = await readJsonBody(req);
           const title = String(body.title || '').trim().slice(0, 180);
@@ -285,25 +327,22 @@ async function handleApi(req, res, urlObj) {
           const content = String(body.content || '').trim().slice(0, 20000);
           const published = body.published ? 1 : 0;
           if (!title) return sendJson(res, 400, { error: 'Title is required.' });
-          db.prepare('UPDATE posts SET title = ?, excerpt = ?, content = ?, published = ? WHERE id = ?').run(
-            title,
-            excerpt,
-            content,
-            published,
-            id
+          const post = await Post.findByIdAndUpdate(
+            id,
+            { $set: { title, excerpt, content, published } },
+            { new: true }
           );
-          const post = db.prepare('SELECT * FROM posts WHERE id = ?').get(id);
-          return post ? sendJson(res, 200, { post }) : sendJson(res, 404, { error: 'Not found' });
+          return post ? sendJson(res, 200, { post: post.toJSON() }) : sendJson(res, 404, { error: 'Not found' });
         }
         if (method === 'DELETE') {
-          db.prepare('DELETE FROM posts WHERE id = ?').run(id);
+          await Post.findByIdAndDelete(id);
           return sendJson(res, 200, { ok: true });
         }
       }
 
       // Settings
       if (method === 'GET' && pathname === '/api/admin/settings') {
-        return sendJson(res, 200, { settings: getSettingsObj() });
+        return sendJson(res, 200, { settings: await getSettingsObj() });
       }
 
       if (method === 'PUT' && pathname === '/api/admin/settings') {
@@ -316,13 +355,16 @@ async function handleApi(req, res, urlObj) {
             }
           }
         }
-        const upsert = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
         for (const key of ['EMAIL', 'CAL_URL', 'INSTAGRAM']) {
           if (typeof body[key] === 'string') {
-            upsert.run(key, body[key].trim().slice(0, 300));
+            await Setting.updateOne(
+              { key },
+              { $set: { key, value: body[key].trim().slice(0, 300) } },
+              { upsert: true }
+            );
           }
         }
-        return sendJson(res, 200, { settings: getSettingsObj() });
+        return sendJson(res, 200, { settings: await getSettingsObj() });
       }
     }
 

@@ -202,14 +202,14 @@ function renderLeads() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: e.target.value })
     });
-    state.leads = state.leads.map(x => x.id === lead.id ? lead : x);
+    state.leads = state.leads.map(x => String(x.id) === String(lead.id) ? lead : x);
     renderDashboard();
   });
   el.querySelectorAll('.del-lead').forEach(btn => btn.onclick = async (e) => {
-    const id = Number(e.target.closest('.lead-card').dataset.id);
+    const id = e.target.closest('.lead-card').dataset.id;
     if (!confirm('Delete this submission?')) return;
     await api(`/api/admin/leads/${id}`, { method: 'DELETE' });
-    state.leads = state.leads.filter(x => x.id !== id);
+    state.leads = state.leads.filter(x => String(x.id) !== String(id));
     renderDashboard();
   });
 }
@@ -264,10 +264,10 @@ function renderReels() {
     }
   };
   el.querySelectorAll('.del-reel').forEach(b => b.onclick = async () => {
-    const id = Number(b.dataset.id);
+    const id = b.dataset.id;
     if (!confirm('Delete this reel?')) return;
     await api(`/api/admin/reels/${id}`, { method: 'DELETE' });
-    state.reels = state.reels.filter(x => x.id !== id);
+    state.reels = state.reels.filter(x => String(x.id) !== String(id));
     renderDashboard();
   });
 }
@@ -311,10 +311,10 @@ function renderPosts() {
     }
   };
   el.querySelectorAll('.del-post').forEach(b => b.onclick = async () => {
-    const id = Number(b.dataset.id);
+    const id = b.dataset.id;
     if (!confirm('Delete this post?')) return;
     await api(`/api/admin/posts/${id}`, { method: 'DELETE' });
-    state.posts = state.posts.filter(x => x.id !== id);
+    state.posts = state.posts.filter(x => String(x.id) !== String(id));
     renderDashboard();
   });
 }

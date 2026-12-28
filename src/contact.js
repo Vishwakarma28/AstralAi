@@ -1,6 +1,6 @@
 const express = require('express');
 const nodemailer = require('nodemailer');
-const { db } = require('./db');
+const { Lead, isDbConnected } = require('./db');
 const { createRateLimiter } = require('./rate-limit');
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -86,15 +86,23 @@ function createContactRouter(transporterFactory = createTransporter, options = {
       : message;
 
     let leadId = null;
-    try {
-      const info = db
-        .prepare(
-          'INSERT INTO leads (kind, name, email, service, role, link, msg, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-        )
-        .run(kind, name, email, service, role, link, storedMsg, 'new', new Date().toISOString());
-      leadId = Number(info.lastInsertRowid);
-    } catch (dbErr) {
-      console.error('Lead DB save error:', dbErr);
+    if (isDbConnected()) {
+      try {
+        const lead = await Lead.create({
+          kind,
+          name,
+          email,
+          service,
+          role,
+          link,
+          msg: storedMsg,
+          status: 'new',
+          created_at: new Date().toISOString(),
+        });
+        leadId = String(lead._id);
+      } catch (dbErr) {
+        console.error('Lead DB save error:', dbErr);
+      }
     }
 
     const emailUser = (process.env.EMAIL_USER || '').trim();

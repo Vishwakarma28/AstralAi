@@ -25,3 +25,5 @@ services:
         sync: false
       - key: SITE_EMAIL
         sync: false
+      - key: MONGODB_URI
+        sync: false

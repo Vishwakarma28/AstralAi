@@ -6,7 +6,7 @@ const { handleApi } = require('./src/routes');
 const { createContactRouter } = require('./src/contact');
 const { SECURITY_HEADERS, serveFile } = require('./src/http-utils');
 const { checkRateLimit } = require('./src/rate-limit');
-const { UPLOADS_DIR } = require('./src/db');
+const { UPLOADS_DIR, connectDb } = require('./src/db');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const PORT = Number(process.env.PORT) || 3000;
@@ -99,6 +99,10 @@ app.use((req, res) => {
   // Fallback to index.html for SPA
   if (serveFile(req, res, path.join(PUBLIC_DIR, 'index.html'))) return;
   res.status(404).send('Not found');
+});
+
+connectDb().catch((err) => {
+  console.error('MongoDB initial connection failed:', err.message);
 });
 
 app.listen(PORT, () => {
